@@ -402,6 +402,18 @@ table.compare tbody th { text-align: right; color: var(--muted); }
   .support-grid { grid-template-columns: 1fr; }
 }
 
+/* صفحة الشكاوي والدعم */
+.contact-card { display: flex; flex-direction: column; gap: 14px; justify-content: center; }
+.contact-card .niche { margin: 0; }
+.tg-btn {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+  padding: 14px 20px;
+  font-size: 16px;
+}
+.big-chat { max-height: 420px; min-height: 260px; }
+
 /* Responsive */
 @media (max-width: 600px) {
   .hero-title { font-size: 30px; }

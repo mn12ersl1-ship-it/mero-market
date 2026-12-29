@@ -1,17 +1,17 @@
 /*
-  طبقة الدعم والشكاوي المتصلة بالسيرفر (server/server.js).
-  تعيد تعريف دوال الدعم المحلية الموجودة في app.js، وتُحمَّل بعده مباشرة.
+  الشكاوي والدعم المتصلة بالسيرفر (server/server.js).
+  - الشكاوي: زر يفتح محادثة المالك الشخصية على تيليجرام.
+  - الدعم: صندوق محادثة داخل الموقع، والرسالة تروح للمشرفين، ويرد عليها الأدمن من لوحته.
+  تُحمَّل بعد app.js مباشرة، وتعيد تعريف دوال الدعم الموجودة هناك.
 */
 (() => {
   const API = (window.APP_CONFIG && window.APP_CONFIG.API_BASE) || '/api';
+  const OWNER = (window.APP_CONFIG && window.APP_CONFIG.OWNER_TELEGRAM) || 'ccr_n';
   const TICKET_KEY = 'tkmarket_ticket';
-  const MINE_KEY = 'tkmarket_my_complaints';
   const ADMIN_KEY_STORE = 'tkmarket_admin_key';
 
   let ticketId = localStorage.getItem(TICKET_KEY) || '';
   let supportMsgs = [];
-  let myComplaints = JSON.parse(localStorage.getItem(MINE_KEY) || '[]');
-  let statusById = {};
 
   async function call(method, path, body, headers = {}) {
     const r = await fetch(API + path, {
@@ -29,7 +29,7 @@
   const adminHeader = () => ({ 'x-admin-key': sessionStorage.getItem(ADMIN_KEY_STORE) || '' });
 
   function bubbles(msgs) {
-    if (!msgs.length) return '<div class="empty">اكتب سؤالك وراح يتحول لأحد المشرفين.</div>';
+    if (!msgs.length) return '<div class="empty">اكتب سؤالك وراح يتم تحويله لأحد المشرفين.</div>';
     return msgs.map((m) => {
       if (m.from === 'user') return `<div class="msg me">${esc(m.text)}</div>`;
       if (m.from === 'admin') return `<div class="msg other admin"><b>مشرف:</b> ${esc(m.text)}</div>`;
@@ -37,13 +37,16 @@
     }).join('');
   }
 
-  /* ---------- الدعم المباشر (الزبون) ---------- */
+  /* ---------- صندوق الدعم (الزبون) ---------- */
 
+  // يحدّث صندوق الدعم العائم وصندوق الصفحة معاً
   window.renderSupportChat = function () {
-    const box = document.getElementById('supportChat');
-    if (!box) return;
-    box.innerHTML = bubbles(supportMsgs);
-    box.scrollTop = box.scrollHeight;
+    ['supportChat', 'pageChat'].forEach((id) => {
+      const box = document.getElementById(id);
+      if (!box) return;
+      box.innerHTML = bubbles(supportMsgs);
+      box.scrollTop = box.scrollHeight;
+    });
   };
 
   window.sendSupport = async function (text) {
@@ -71,77 +74,40 @@
     } catch (e) { /* نحاول مرة ثانية في الدورة الجاية */ }
   }
 
-  /* ---------- الشكاوي ---------- */
+  // إرسال من صندوق الصفحة
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'supportFormPage') return;
+    e.preventDefault();
+    const input = e.target.querySelector('input[name="msg"]');
+    const text = input.value;
+    input.value = '';
+    window.sendSupport(text);
+  });
 
-  window.submitComplaint = async function (form) {
-    const f = new FormData(form);
-    try {
-      const data = await call('POST', '/complaints', {
-        type: f.get('type'),
-        ref: f.get('ref'),
-        msg: f.get('msg')
-      });
-      myComplaints.unshift(data.id);
-      localStorage.setItem(MINE_KEY, JSON.stringify(myComplaints));
-      statusById[data.id] = 'جديدة';
-      form.reset();
-      toast('تم إرسال الشكوى للمالك ✓');
-      window.render();
-    } catch (e) {
-      toast(e.message);
-    }
-  };
-
-  async function loadStatuses() {
-    if (!myComplaints.length) return;
-    try {
-      const data = await call('GET', `/complaints/status?ids=${myComplaints.join(',')}`);
-      const next = Object.fromEntries(data.list.map((x) => [x.id, x.status]));
-      const changed = Object.keys(next).some((k) => next[k] !== statusById[k]);
-      statusById = next;
-      if (changed) window.render();
-    } catch (e) { /* نحاول لاحقاً */ }
-  }
+  /* ---------- صفحة الشكاوي والدعم ---------- */
 
   window.supportView = function () {
-    const mine = myComplaints.length
-      ? myComplaints.map((id) => {
-          const st = statusById[id] || 'جديدة';
-          return `<div class="dispute">
-            <div><b>شكوى</b> <span class="badge ${st === 'تم الحل' ? 'ok' : 'muted'}">${esc(st)}</span></div>
-            <p class="niche">رقم الشكوى: ${esc(id)}</p>
-          </div>`;
-        }).join('')
-      : '<div class="empty">ما عندك شكاوى.</div>';
-
     return `
       <h1>الشكاوي والدعم</h1>
-      <p class="subtitle">الشكوى تتحول مباشرة للمالك. وللأسئلة السريعة، استخدم زر 💬 الدعم بأسفل الشاشة.</p>
+      <p class="subtitle">للشكاوي والأمور الخاصة، كلم المالك مباشرة. وللدعم الفني، اكتب رسالتك وراح يتم تحويلك لأحد المشرفين.</p>
       <div class="support-grid">
-        <div class="panel">
-          <h2>تقديم شكوى</h2>
-          <form id="complaintForm" class="form-grid">
-            <div class="full"><label>نوع الشكوى</label>
-              <select name="type">
-                <option>مشكلة بالحساب بعد الشراء</option>
-                <option>بائع مخالف</option>
-                <option>مشكلة بالدفع</option>
-                <option>أخرى</option>
-              </select>
-            </div>
-            <div class="full"><label>اسم الحساب أو رقم الطلب</label><input name="ref" placeholder="@username أو رقم الطلب" /></div>
-            <div class="full"><label>التفاصيل</label><textarea name="msg" rows="5" required placeholder="اشرح المشكلة بالتفصيل..."></textarea></div>
-            <div class="full"><button class="btn primary" type="submit">إرسال الشكوى للمالك</button></div>
-          </form>
+        <div class="panel contact-card">
+          <h2>الشكاوي: تواصل مع المالك</h2>
+          <p class="niche">راسل المالك مباشرة على تيليجرام، واذكر اسم الحساب أو رقم الطلب بأول رسالة.</p>
+          <a class="btn primary tg-btn" href="https://t.me/${esc(OWNER)}" target="_blank" rel="noopener">راسل @${esc(OWNER)} على تيليجرام</a>
         </div>
         <div class="panel">
-          <h2>شكاواي</h2>
-          ${mine}
+          <h2>الدعم الفني</h2>
+          <div id="pageChat" class="chat big-chat"></div>
+          <form id="supportFormPage" class="row">
+            <input name="msg" placeholder="اكتب رسالتك..." required />
+            <button class="btn small primary" type="submit">إرسال</button>
+          </form>
         </div>
       </div>`;
   };
 
-  /* ---------- لوحة الأدمن ---------- */
+  /* ---------- لوحة الأدمن: محادثات الدعم فقط ---------- */
 
   window.adminSupportPanels = function () {
     return '<div id="adminBox" class="panel"><div class="empty">جاري التحميل...</div></div>';
@@ -149,7 +115,7 @@
 
   function showAdminLogin(box, err = '') {
     box.innerHTML = `
-      <h2>الشكاوي والدعم</h2>
+      <h2>محادثات الدعم</h2>
       <p class="niche">${err ? esc(err) : 'ادخل مفتاح الأدمن، ويُحفظ بهذي الجلسة فقط.'}</p>
       <div class="row">
         <input id="adminKeyInput" type="password" placeholder="مفتاح الأدمن" />
@@ -158,16 +124,6 @@
   }
 
   function adminHTML(data) {
-    const open = data.complaints.filter((c) => c.status !== 'تم الحل').length;
-    const complaints = data.complaints.length
-      ? data.complaints.map((c) => `
-        <div class="dispute">
-          <div><b>${esc(c.type)}</b> · ${esc(c.ref)} <span class="badge ${c.status === 'تم الحل' ? 'ok' : 'muted'}">${esc(c.status)}</span></div>
-          <p>${esc(c.msg)}</p>
-          ${c.status === 'تم الحل' ? '' : `<button class="btn small primary" data-api="resolve" data-id="${c.id}">تم الحل</button>`}
-        </div>`).join('')
-      : '<div class="empty">ما في شكاوى</div>';
-
     const tickets = data.tickets.length
       ? data.tickets.map((t) => `
         <div class="dispute">
@@ -181,9 +137,7 @@
       : '<div class="empty">ما في محادثات دعم</div>';
 
     return `
-      <h2>الشكاوي (${open} مفتوحة)</h2>
-      ${complaints}
-      <h2 class="sub-h">محادثات الدعم</h2>
+      <h2>محادثات الدعم (${data.tickets.length})</h2>
       ${tickets}
       <div class="row"><button class="btn small" data-api="logout">تسجيل خروج</button></div>`;
   }
@@ -201,7 +155,7 @@
     }
   }
 
-  // أزرار لوحة الأدمن والدعم (منفصلة عن أزرار app.js)
+  // أزرار الأدمن والدعم (منفصلة عن أزرار app.js)
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-api]');
     if (!el) return;
@@ -218,10 +172,6 @@
         sessionStorage.removeItem(ADMIN_KEY_STORE);
         return loadAdmin();
       }
-      if (action === 'resolve') {
-        await call('POST', `/admin/complaints/${id}/resolve`, {}, adminHeader());
-        return loadAdmin();
-      }
       if (action === 'reply') {
         const input = document.querySelector(`[data-reply-for="${id}"]`);
         await call('POST', '/admin/reply', { ticketId: id, text: input.value }, adminHeader());
@@ -235,16 +185,13 @@
 
   /* ---------- ربط التحديثات بالعرض ---------- */
 
-  // نغلّف render: بعد كل عرض نحمّل ما يلزم للصفحة الحالية
+  // بعد كل عرض نحمّل ما تحتاجه الصفحة الحالية
   const baseRender = window.render;
   window.render = function () {
     baseRender();
     if (view === 'admin') loadAdmin();
-    if (view === 'support') loadStatuses();
   };
 
   loadTicket();
-  loadStatuses();
   setInterval(loadTicket, 5000);
-  setInterval(loadStatuses, 15000);
 })();

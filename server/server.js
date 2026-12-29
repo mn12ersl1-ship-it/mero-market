@@ -1,6 +1,7 @@
 /*
-  سيرفر الموقع: يخدم الملفات، ويستقبل الشكاوي ورسائل الدعم، ويحفظها في قاعدة بيانات بسيطة (data/db.json)،
-  ويحوّلها للمالك على تيليجرام إذا تحددت متغيرات البيئة.
+  سيرفر الموقع: يخدم الملفات، ويستقبل رسائل الدعم ويحفظها في قاعدة بيانات بسيطة (data/db.json)،
+  ويرسل إشعاراً للمالك على تيليجرام إذا تحددت متغيرات البيئة.
+  الشكاوي لا تمر من السيرفر: الزبون يتواصل مع المالك مباشرة على تيليجرام.
 
   التشغيل (Node.js 18 أو أحدث، بدون مكتبات إضافية):
     ADMIN_KEY=كلمة_سر_طويلة TG_BOT_TOKEN=xxxx TG_CHAT_ID=123456789 node server/server.js
@@ -36,7 +37,7 @@ const MIME = {
 
 /* ---------- قاعدة البيانات (ملف JSON) ---------- */
 
-let db = { complaints: [], tickets: {} };
+let db = { tickets: {} };
 if (existsSync(DB_FILE)) db = JSON.parse(await readFile(DB_FILE, 'utf8'));
 
 let writing = Promise.resolve();
@@ -102,32 +103,6 @@ const isAdmin = (req) => Boolean(ADMIN_KEY) && req.headers['x-admin-key'] === AD
 async function api(req, res, url) {
   const p = url.pathname;
 
-  // شكوى جديدة
-  if (req.method === 'POST' && p === '/api/complaints') {
-    const b = await readBody(req);
-    const msg = clean(b.msg, 2000);
-    if (msg.length < 10) return send(res, 400, { ok: false, error: 'اكتب تفاصيل الشكوى (10 أحرف على الأقل)' });
-    const c = {
-      id: 'c' + crypto.randomBytes(6).toString('hex'),
-      type: clean(b.type, 60) || 'أخرى',
-      ref: clean(b.ref, 100) || '-',
-      msg,
-      status: 'جديدة',
-      createdAt: Date.now()
-    };
-    db.complaints.unshift(c);
-    persist();
-    notifyOwner('complaint', `النوع: ${c.type}\nالحساب أو الطلب: ${c.ref}\nالتفاصيل: ${c.msg}`);
-    return send(res, 200, { ok: true, id: c.id });
-  }
-
-  // حالة شكاوي الزبون (بالمعرفات اللي يحتفظ بيها المتصفح)
-  if (req.method === 'GET' && p === '/api/complaints/status') {
-    const ids = (url.searchParams.get('ids') || '').split(',').slice(0, 50);
-    const list = db.complaints.filter((c) => ids.includes(c.id)).map((c) => ({ id: c.id, status: c.status }));
-    return send(res, 200, { ok: true, list });
-  }
-
   // رسالة دعم (تفتح تذكرة إذا ما فيه تذكرة)
   if (req.method === 'POST' && p === '/api/support') {
     const b = await readBody(req);
@@ -142,11 +117,12 @@ async function api(req, res, url) {
     ticket.messages.push({ from: 'user', text, ts });
     ticket.messages.push({
       from: 'system',
-      text: 'تم استلام رسالتك، جاري التحويل إلى أحد مشرفين الموقع، يرجى الانتظار...',
+      text: 'يرجى الانتظار، يتم تحويلك إلى أحد مشرفين الموقع...',
       ts: ts + 1
     });
     persist();
     notifyOwner('support', `تذكرة ${tid}\n${text}`);
+    // ملاحظة: الإشعار يروح للمالك فقط إذا تحدد TG_CHAT_ID
     return send(res, 200, { ok: true, ticketId: tid, messages: ticket.messages });
   }
 
@@ -164,7 +140,6 @@ async function api(req, res, url) {
     if (req.method === 'GET' && p === '/api/admin/overview') {
       return send(res, 200, {
         ok: true,
-        complaints: db.complaints,
         tickets: Object.values(db.tickets).sort((a, b) => b.createdAt - a.createdAt)
       });
     }
@@ -179,14 +154,6 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true });
     }
 
-    const m = p.match(/^\/api\/admin\/complaints\/([^/]+)\/resolve$/);
-    if (req.method === 'POST' && m) {
-      const c = db.complaints.find((x) => x.id === m[1]);
-      if (!c) return send(res, 404, { ok: false, error: 'الشكوى غير موجودة' });
-      c.status = 'تم الحل';
-      persist();
-      return send(res, 200, { ok: true });
-    }
   }
 
   return send(res, 404, { ok: false, error: 'not found' });
