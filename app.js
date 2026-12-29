@@ -52,16 +52,22 @@ function seed() {
 
 let state = load();
 let view = 'home';
-let filters = { niche: '', country: '', fRange: '', minF: '', maxP: '', sort: 'followers' };
+let filters = { niche: '', country: '', fRange: '', minF: '', maxP: '', q: '', onlyWish: false, sort: 'followers' };
+let compare = [];
 let sellStep = 1;
 let sellDraft = null;
 
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      saved.wishlist = saved.wishlist || [];
+      return saved;
+    }
   } catch (e) { /* تجاهل */ }
   const s = seed();
+  s.wishlist = [];
   localStorage.setItem(KEY, JSON.stringify(s));
   return s;
 }
@@ -86,10 +92,21 @@ function setView(v) {
 
 function render() {
   const app = $('#app');
+  const ae = document.activeElement;
+  const focusFilter = ae && ae.dataset ? ae.dataset.filter : null;
+  const caret = ae && ae.selectionStart;
   if (view === 'home') app.innerHTML = homeView();
   if (view === 'sell') app.innerHTML = sellView();
   if (view === 'orders') app.innerHTML = ordersView();
+  if (view === 'purchases') app.innerHTML = purchasesView();
   if (view === 'admin') app.innerHTML = adminView();
+  if (focusFilter) {
+    const el = document.querySelector(`[data-filter="${focusFilter}"]`);
+    if (el) {
+      el.focus();
+      if (el.setSelectionRange && caret != null) el.setSelectionRange(caret, caret);
+    }
+  }
   animateCounters();
 }
 
@@ -102,6 +119,8 @@ function homeView() {
 
   let list = approved.filter((l) => {
     if (filters.niche && l.niche !== filters.niche) return false;
+    if (filters.onlyWish && !state.wishlist.includes(l.id)) return false;
+    if (filters.q && !(`${l.handle} ${l.displayName || ''} ${l.niche}`).toLowerCase().includes(filters.q.trim().toLowerCase())) return false;
     if (filters.country && l.country !== filters.country) return false;
     if (filters.fRange) {
       const [a, b] = filters.fRange.split('-').map((x) => (x === '' ? Infinity : Number(x)));
@@ -134,6 +153,8 @@ function homeView() {
   </section>
 
   <div class="filters">
+    <div><label>بحث</label><input data-filter="q" value="${esc(filters.q)}" placeholder="اسم الحساب أو النيش..." /></div>
+    <div><label>المفضلة</label><button class="btn ${filters.onlyWish ? 'primary' : ''}" data-action="toggle-wish-filter" style="width:100%">${filters.onlyWish ? '♥ المفضلة فقط' : '♡ عرض الكل'}</button></div>
     <div><label>النيش</label><select data-filter="niche"><option value="">الكل</option>${opt(NICHES, filters.niche)}</select></div>
     <div><label>الدولة</label><select data-filter="country"><option value="">الكل</option>${opt(COUNTRIES, filters.country)}</select></div>
     <div><label>نطاق المتابعين</label><select data-filter="fRange">${RANGES.map((r) => `<option value="${r.v}" ${filters.fRange === r.v ? 'selected' : ''}>${r.t}</option>`).join('')}</select></div>
@@ -150,6 +171,7 @@ function homeView() {
   </div>
 
   ${list.length ? `<div class="grid">${list.map(card).join('')}</div>` : `<div class="empty">ما في حسابات تطابق الفلتر الحالي.</div>`}
+  ${compare.length >= 2 ? cmpBar() : ''}
   `;
 }
 
@@ -157,6 +179,7 @@ function card(l) {
   const eng = Number(l.engagement).toFixed(1);
   return `
   <article class="card" style="animation-delay:${Math.random() * 0.2}s">
+    <button class="wish ${state.wishlist.includes(l.id) ? 'on' : ''}" data-action="wish" data-id="${l.id}" title="المفضلة">♥</button>
     <div class="card-top">
       <div class="avatar">${esc(l.handle.replace('@', '').charAt(0).toUpperCase())}</div>
       <div>
@@ -172,7 +195,8 @@ function card(l) {
     </div>
     ${l.bio ? `<p class="bio">${esc(l.bio)}</p>` : ''}
     <div class="row between">
-      <div class="price">$${fmt(l.price)}</div>
+      <div class="price">$${fmt(l.price)}<small class="per">$${(l.price / (l.followers / 1000)).toFixed(2)} لكل 1K متابع</small></div>
+      <label class="cmp"><input type="checkbox" data-action="cmp" data-id="${l.id}" ${compare.includes(l.id) ? 'checked' : ''} /> قارن</label>
       <button class="btn primary small" data-action="open" data-id="${l.id}">التفاصيل</button>
     </div>
   </article>`;
@@ -241,6 +265,7 @@ function buy(id) {
   save();
   closeModal();
   toast('تم الدفع وحُجز المبلغ بالضمان ✓');
+  confetti();
   setView('orders');
 }
 
@@ -416,7 +441,7 @@ function confirmOrder(id) {
   if (o.seller === ME) state.earnings += net;
   else state.balance += 0; // المبلغ يُطلق للبائع (محاكاة)
   o.status = 'completed';
-  save(); render(); toast('تم الإطلاق للبائع بعد خصم العمولة ✓');
+  save(); render(); toast('تم الإطلاق للبائع بعد خصم العمولة ✓'); confetti();
 }
 
 function openDispute(id) {
@@ -526,6 +551,143 @@ function animateCounters() {
   });
 }
 
+/* ---------------- المفضلة والمقارنة ---------------- */
+
+function toggleWish(id) {
+  const i = state.wishlist.indexOf(id);
+  if (i > -1) {
+    state.wishlist.splice(i, 1);
+    toast('أُزيل من المفضلة');
+  } else {
+    state.wishlist.push(id);
+    toast('♥ أُضيف للمفضلة');
+  }
+  save();
+  render();
+}
+
+function toggleCompare(id, checked) {
+  if (checked && !compare.includes(id)) {
+    if (compare.length >= 3) {
+      toast('تقدر تقارن 3 حسابات بس');
+      return render();
+    }
+    compare.push(id);
+  } else {
+    compare = compare.filter((x) => x !== id);
+  }
+  render();
+}
+
+function cmpBar() {
+  return `<div class="cmp-bar">
+    <span>تقارن ${compare.length} حسابات</span>
+    <button class="btn small primary" data-action="show-compare">عرض المقارنة</button>
+    <button class="btn small" data-action="clear-compare">مسح</button>
+  </div>`;
+}
+
+function openCompare() {
+  const items = state.listings.filter((l) => compare.includes(l.id));
+  if (items.length < 2) return toast('اختر حسابين على الأقل');
+  const maxF = Math.max(...items.map((x) => x.followers));
+  const minP = Math.min(...items.map((x) => x.price));
+  const row = (label, fn) => `<tr><th>${label}</th>${items.map((l) => `<td>${fn(l)}</td>`).join('')}</tr>`;
+  const modal = document.createElement('div');
+  modal.className = 'modal';
+  modal.id = 'modal';
+  modal.innerHTML = `
+    <div class="modal-box wide">
+      <button class="close" data-action="close-modal">✕</button>
+      <h2>مقارنة الحسابات</h2>
+      <div class="table-wrap">
+        <table class="compare">
+          <thead><tr><th></th>${items.map((l) => `<th>${esc(l.handle)}</th>`).join('')}</tr></thead>
+          <tbody>
+            ${row('المتابعين', (l) => fmt(l.followers) + (l.followers === maxF ? ' <span class="best">الأعلى</span>' : ''))}
+            ${row('متوسط المشاهدات', (l) => fmt(l.avgViews))}
+            ${row('التفاعل', (l) => Number(l.engagement).toFixed(1) + '%')}
+            ${row('السعر', (l) => '$' + fmt(l.price) + (l.price === minP ? ' <span class="best">الأرخص</span>' : ''))}
+            ${row('سعر كل 1K متابع', (l) => '$' + (l.price / (l.followers / 1000)).toFixed(2))}
+            ${row('عمر الحساب', (l) => l.ageMonths + ' شهر')}
+            ${row('اللفل', (l) => esc(l.level || '-'))}
+            ${row('الكوينز', (l) => (l.coins ? fmt(l.coins) : '-'))}
+            ${row('الدولة', (l) => esc(l.country))}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  requestAnimationFrame(() => modal.classList.add('show'));
+}
+
+/* ---------------- مشترياتي ---------------- */
+
+function purchasesView() {
+  const mine = state.orders.filter((o) => o.buyer === ME);
+  if (!mine.length) {
+    return `<h1>مشترياتي</h1><p class="subtitle">ما اشتريت أي حساب بعد.</p>
+      <div class="empty">اكتشف الحسابات من الرئيسية، وأول شراء راح يطلع هنا مع شهادة الملكية.</div>`;
+  }
+  const spent = mine.reduce((a, o) => a + o.price, 0);
+  const done = mine.filter((o) => o.status === 'completed').length;
+  return `
+    <h1>مشترياتي</h1>
+    <p class="subtitle">كل حساب اشتريته، مع حالة الضمان وشهادة الملكية.</p>
+    <div class="hero-stats">
+      <div class="hstat"><b data-count="${mine.length}">0</b><small>حساب مشترى</small></div>
+      <div class="hstat"><b data-count="${done}">0</b><small>صفقة مكتملة</small></div>
+      <div class="hstat"><b data-count="${Math.round(spent)}">0</b><small>إجمالي الإنفاق ($)</small></div>
+    </div>
+    <div class="purchases">${mine.map(purchaseCard).join('')}</div>`;
+}
+
+function purchaseCard(o) {
+  const done = o.status === 'completed';
+  const date = new Date(o.createdAt).toLocaleDateString('ar-IQ');
+  const note = o.status === 'delivered'
+    ? 'البائع سلّم الحساب، أكّد الاستلام لإطلاق المبلغ.'
+    : o.status === 'held'
+      ? 'المبلغ محجوز بالضمان لحد التسليم والتأكيد.'
+      : '';
+  return `
+    <article class="cert ${done ? 'gold' : ''}">
+      <div class="cert-head">
+        <span class="badge ${STATUS_CLASS[o.status] || ''}">${STATUS_LABEL[o.status]}</span>
+        <span class="niche">${date}</span>
+      </div>
+      <div class="avatar big">${esc(o.handle.replace('@', '').charAt(0).toUpperCase())}</div>
+      <h2 class="cert-title">${esc(o.handle)}</h2>
+      <div class="detail-list">
+        <div><span>المبلغ</span><b>$${fmt(o.price)}</b></div>
+        <div><span>رقم الطلب</span><b>${esc(o.id.slice(-8).toUpperCase())}</b></div>
+        <div><span>طريقة الدفع</span><b>رصيد المحفظة</b></div>
+        <div><span>الحالة</span><b>${STATUS_LABEL[o.status]}</b></div>
+      </div>
+      ${done ? '<div class="cert-seal">✦ شهادة ملكية مؤكدة ✦</div>' : note ? `<p class="escrow-note">${note}</p>` : ''}
+      <div class="row">
+        ${o.status === 'delivered' ? `<button class="btn primary small" data-action="confirm" data-id="${o.id}">أكّد الاستلام</button>` : ''}
+        ${o.status === 'held' || o.status === 'delivered' ? `<button class="btn small danger" data-action="dispute" data-id="${o.id}">فتح نزاع</button>` : ''}
+      </div>
+    </article>`;
+}
+
+/* ---------------- احتفال ---------------- */
+
+function confetti() {
+  const colors = ['#c9a227', '#e8d28a', '#fff6d1', '#8c6d14'];
+  for (let i = 0; i < 90; i++) {
+    const p = document.createElement('i');
+    p.className = 'confetto';
+    p.style.left = Math.random() * 100 + 'vw';
+    p.style.background = colors[i % colors.length];
+    p.style.animationDuration = 1.8 + Math.random() * 1.6 + 's';
+    p.style.animationDelay = Math.random() * 0.4 + 's';
+    document.body.appendChild(p);
+    setTimeout(() => p.remove(), 3800);
+  }
+}
+
 /* ---------------- الأحداث ---------------- */
 
 document.addEventListener('click', (e) => {
@@ -539,6 +701,11 @@ document.addEventListener('click', (e) => {
   }
   const { action, id, mode } = el.dataset;
   switch (action) {
+    case 'wish': return toggleWish(id);
+    case 'cmp': return toggleCompare(id, el.checked);
+    case 'show-compare': return openCompare();
+    case 'clear-compare': compare = []; return render();
+    case 'toggle-wish-filter': filters.onlyWish = !filters.onlyWish; return render();
     case 'open': return openListing(id);
     case 'close-modal': return closeModal();
     case 'buy': return buy(id);
@@ -569,7 +736,7 @@ document.addEventListener('click', (e) => {
     case 'deposit': state.balance += 100; save(); return toast('تم شحن $100 (تجريبي)');
     case 'reset':
       if (confirm('تبي تمسح كل البيانات التجريبية؟')) {
-        state = seed(); save(); render(); toast('تمت إعادة الضبط');
+        state = seed(); state.wishlist = []; compare = []; save(); render(); toast('تمت إعادة الضبط');
       }
       return;
   }
@@ -591,7 +758,7 @@ document.addEventListener('change', (e) => {
 
 document.addEventListener('input', (e) => {
   const f = e.target.dataset.filter;
-  if (f === 'minF' || f === 'maxP') {
+  if (f === 'minF' || f === 'maxP' || f === 'q') {
     filters[f] = e.target.value;
     clearTimeout(document._fT);
     document._fT = setTimeout(render, 300);
