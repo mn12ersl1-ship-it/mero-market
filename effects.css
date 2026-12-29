@@ -345,6 +345,63 @@ table.compare tbody th { text-align: right; color: var(--muted); }
   to { transform: translateY(110vh) rotate(720deg); opacity: 0; }
 }
 
+/* الدعم والشكاوي */
+.support-fab {
+  position: fixed;
+  bottom: 22px;
+  left: 22px;
+  z-index: 35;
+  font-family: inherit;
+  font-size: 15px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  color: #111;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--gold-soft), var(--gold) 60%, #8c6d14);
+  box-shadow: 0 10px 30px rgba(201,162,39,0.35);
+  transition: transform 0.25s ease;
+}
+.support-fab:hover { transform: translateY(-2px) scale(1.03); }
+.support-panel {
+  position: fixed;
+  bottom: 84px;
+  left: 22px;
+  width: min(360px, calc(100vw - 44px));
+  z-index: 36;
+  background: rgba(20,20,24,0.97);
+  border: 1px solid var(--gold);
+  border-radius: 20px;
+  padding: 14px;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+  opacity: 0;
+  transform: translateY(16px) scale(0.97);
+  pointer-events: none;
+  transition: all 0.3s ease;
+}
+.support-panel.open { opacity: 1; transform: none; pointer-events: auto; }
+.support-panel .chat { max-height: 320px; }
+.support-panel form input { flex: 1; }
+.sp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; color: var(--gold-soft); }
+.msg.sys {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 100%;
+}
+.msg.admin { border: 1px solid rgba(201,162,39,0.35); }
+.support-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 800px) {
+  .support-grid { grid-template-columns: 1fr; }
+}
+
 /* Responsive */
 @media (max-width: 600px) {
   .hero-title { font-size: 30px; }

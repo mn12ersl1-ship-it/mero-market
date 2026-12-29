@@ -63,11 +63,15 @@ function load() {
     if (raw) {
       const saved = JSON.parse(raw);
       saved.wishlist = saved.wishlist || [];
+      saved.complaints = saved.complaints || [];
+      saved.support = saved.support || [];
       return saved;
     }
   } catch (e) { /* تجاهل */ }
   const s = seed();
   s.wishlist = [];
+  s.complaints = [];
+  s.support = [];
   localStorage.setItem(KEY, JSON.stringify(s));
   return s;
 }
@@ -99,6 +103,7 @@ function render() {
   if (view === 'sell') app.innerHTML = sellView();
   if (view === 'orders') app.innerHTML = ordersView();
   if (view === 'purchases') app.innerHTML = purchasesView();
+  if (view === 'support') app.innerHTML = supportView();
   if (view === 'admin') app.innerHTML = adminView();
   if (focusFilter) {
     const el = document.querySelector(`[data-filter="${focusFilter}"]`);
@@ -107,6 +112,7 @@ function render() {
       if (el.setSelectionRange && caret != null) el.setSelectionRange(caret, caret);
     }
   }
+  renderSupportChat();
   animateCounters();
 }
 
@@ -462,6 +468,7 @@ function adminView() {
   return `
   <h1>لوحة الأدمن</h1>
   <p class="subtitle">مراجعة الحسابات والنزاعات والعمولة. (نسخة تجريبية: أي أحد يشوف هذي الصفحة)</p>
+  ${adminSupportPanels()}
 
   <div class="panel">
     <h2>الحسابات بانتظار المراجعة (${pending.length})</h2>
@@ -549,6 +556,153 @@ function animateCounters() {
     };
     requestAnimationFrame(step);
   });
+}
+
+/* ---------------- الشكاوي والدعم ---------------- */
+
+const OWNER = (window.APP_CONFIG && window.APP_CONFIG.OWNER_TELEGRAM) || 'ccr_n';
+const ENDPOINT = (window.APP_CONFIG && window.APP_CONFIG.FORWARD_ENDPOINT) || '';
+
+// يحوّل النص للمالك: إذا فيه خادم يرسله مباشرة، وإلا ينسخ النص ويفتح محادثة المالك
+async function forwardToOwner(kind, text) {
+  if (ENDPOINT) {
+    try {
+      const r = await fetch(ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ kind, text })
+      });
+      if (r.ok) return 'sent';
+    } catch (e) { /* ننتقل للطريقة اليدوية */ }
+  }
+  if (kind === 'support') return 'local';
+  try { await navigator.clipboard.writeText(text); } catch (e) { /* بعض المتصفحات تمنع النسخ */ }
+  window.open(`https://t.me/${OWNER}`, '_blank', 'noopener');
+  return 'manual';
+}
+
+function complaintText(c) {
+  return `🚨 شكوى جديدة\nالنوع: ${c.type}\nالحساب أو الطلب: ${c.ref}\nالتفاصيل: ${c.msg}\nالوقت: ${new Date(c.createdAt).toLocaleString('ar-IQ')}`;
+}
+
+function submitComplaint(form) {
+  const f = new FormData(form);
+  const c = {
+    id: uid('c'),
+    type: f.get('type'),
+    ref: String(f.get('ref') || '-').trim(),
+    msg: String(f.get('msg') || '').trim(),
+    status: 'جديدة',
+    createdAt: Date.now()
+  };
+  if (c.msg.length < 10) return toast('اكتب تفاصيل الشكوى (10 أحرف على الأقل)');
+  state.complaints.unshift(c);
+  save();
+  forwardToOwner('complaint', complaintText(c)).then((how) => {
+    toast(how === 'sent'
+      ? 'تم تحويل الشكوى للمالك ✓'
+      : `انتسخت الشكوى، الصقها بمحادثة t.me/${OWNER}`);
+  });
+  render();
+}
+
+function sendSupport(text) {
+  text = text.trim();
+  if (!text) return;
+  const ts = Date.now();
+  state.support.push({ from: 'user', text, ts });
+  state.support.push({
+    from: 'system',
+    text: 'تم استلام رسالتك، جاري التحويل إلى أحد مشرفين الموقع، يرجى الانتظار...',
+    ts: ts + 1
+  });
+  save();
+  forwardToOwner('support', text);
+  render();
+}
+
+function adminReply(text) {
+  text = text.trim();
+  if (!text) return;
+  state.support.push({ from: 'admin', text, ts: Date.now() });
+  save();
+  render();
+  toast('تم إرسال الرد للزبون');
+}
+
+function supportBubbles() {
+  if (!state.support.length) return '<div class="empty">اكتب سؤالك وراح يتحول لأحد المشرفين.</div>';
+  return state.support.map((m) => {
+    if (m.from === 'user') return `<div class="msg me">${esc(m.text)}</div>`;
+    if (m.from === 'admin') return `<div class="msg other admin"><b>مشرف:</b> ${esc(m.text)}</div>`;
+    return `<div class="msg sys">${esc(m.text)}</div>`;
+  }).join('');
+}
+
+function renderSupportChat() {
+  const box = document.getElementById('supportChat');
+  if (!box || !state) return;
+  box.innerHTML = supportBubbles();
+  box.scrollTop = box.scrollHeight;
+}
+
+function supportView() {
+  return `
+    <h1>الشكاوي والدعم</h1>
+    <p class="subtitle">الشكوى تتحول مباشرة للمالك. وللأسئلة السريعة، استخدم زر 💬 الدعم بأسفل الشاشة.</p>
+    <div class="support-grid">
+      <div class="panel">
+        <h2>تقديم شكوى</h2>
+        <form id="complaintForm" class="form-grid">
+          <div class="full"><label>نوع الشكوى</label>
+            <select name="type">
+              <option>مشكلة بالحساب بعد الشراء</option>
+              <option>بائع مخالف</option>
+              <option>مشكلة بالدفع</option>
+              <option>أخرى</option>
+            </select>
+          </div>
+          <div class="full"><label>اسم الحساب أو رقم الطلب</label><input name="ref" placeholder="@username أو رقم الطلب" /></div>
+          <div class="full"><label>التفاصيل</label><textarea name="msg" rows="5" required placeholder="اشرح المشكلة بالتفصيل..."></textarea></div>
+          <div class="full"><button class="btn primary" type="submit">إرسال الشكوى للمالك</button></div>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>شكاواي</h2>
+        ${state.complaints.length
+          ? state.complaints.map((c) => `
+            <div class="dispute">
+              <div><b>${esc(c.type)}</b> <span class="badge ${c.status === 'تم الحل' ? 'ok' : 'muted'}">${esc(c.status)}</span></div>
+              <p class="niche">${esc(c.ref)} · ${new Date(c.createdAt).toLocaleDateString('ar-IQ')}</p>
+              <p>${esc(c.msg)}</p>
+            </div>`).join('')
+          : '<div class="empty">ما عندك شكاوى.</div>'}
+      </div>
+    </div>`;
+}
+
+function adminSupportPanels() {
+  const open = state.complaints.filter((c) => c.status !== 'تم الحل').length;
+  return `
+  <div class="panel">
+    <h2>الشكاوي (${open} مفتوحة)</h2>
+    ${state.complaints.length
+      ? state.complaints.map((c) => `
+        <div class="dispute">
+          <div><b>${esc(c.type)}</b> · ${esc(c.ref)} <span class="badge ${c.status === 'تم الحل' ? 'ok' : 'muted'}">${esc(c.status)}</span></div>
+          <p>${esc(c.msg)}</p>
+          ${c.status === 'تم الحل' ? '' : `<button class="btn small primary" data-action="resolve-complaint" data-id="${c.id}">تم الحل</button>`}
+        </div>`).join('')
+      : '<div class="empty">ما في شكاوى</div>'}
+  </div>
+  <div class="panel">
+    <h2>محادثة الدعم</h2>
+    <div class="chat">${supportBubbles()}</div>
+    <div class="row">
+      <input data-reply placeholder="رد على الزبون..." />
+      <button class="btn small primary" data-action="admin-reply">إرسال الرد</button>
+    </div>
+  </div>`;
 }
 
 /* ---------------- المفضلة والمقارنة ---------------- */
@@ -701,6 +855,17 @@ document.addEventListener('click', (e) => {
   }
   const { action, id, mode } = el.dataset;
   switch (action) {
+    case 'toggle-support':
+      document.getElementById('supportPanel').classList.toggle('open');
+      return renderSupportChat();
+    case 'resolve-complaint':
+      state.complaints = state.complaints.map((c) => (c.id === id ? { ...c, status: 'تم الحل' } : c));
+      save(); return render();
+    case 'admin-reply': {
+      const input = document.querySelector('[data-reply]');
+      if (input) adminReply(input.value);
+      return;
+    }
     case 'wish': return toggleWish(id);
     case 'cmp': return toggleCompare(id, el.checked);
     case 'show-compare': return openCompare();
@@ -736,7 +901,7 @@ document.addEventListener('click', (e) => {
     case 'deposit': state.balance += 100; save(); return toast('تم شحن $100 (تجريبي)');
     case 'reset':
       if (confirm('تبي تمسح كل البيانات التجريبية؟')) {
-        state = seed(); state.wishlist = []; compare = []; save(); render(); toast('تمت إعادة الضبط');
+        state = seed(); state.wishlist = []; state.complaints = []; state.support = []; compare = []; save(); render(); toast('تمت إعادة الضبط');
       }
       return;
   }
@@ -746,6 +911,14 @@ document.addEventListener('submit', (e) => {
   if (e.target.id === 'sellForm') {
     e.preventDefault();
     submitSellForm(e.target);
+  } else if (e.target.id === 'complaintForm') {
+    e.preventDefault();
+    submitComplaint(e.target);
+  } else if (e.target.id === 'supportForm') {
+    e.preventDefault();
+    const input = e.target.querySelector('input[name="msg"]');
+    sendSupport(input.value);
+    input.value = '';
   }
 });
 

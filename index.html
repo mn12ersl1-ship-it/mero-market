@@ -21,6 +21,7 @@
       <button data-view="sell" class="nav-btn">بيع حساب</button>
       <button data-view="purchases" class="nav-btn">مشترياتي</button>
       <button data-view="orders" class="nav-btn">الضمان والطلبات</button>
+      <button data-view="support" class="nav-btn">الشكاوي والدعم</button>
       <button data-view="admin" class="nav-btn">الأدمن</button>
     </nav>
     <div class="wallet">الرصيد: <strong id="balance">0</strong> $</div>
@@ -28,7 +29,18 @@
 
   <main id="app"></main>
 
+  <button id="supportFab" class="support-fab" data-action="toggle-support">💬 الدعم</button>
+  <aside id="supportPanel" class="support-panel">
+    <div class="sp-head"><b>الدعم الفني</b><button class="close" data-action="toggle-support">✕</button></div>
+    <div id="supportChat" class="chat"></div>
+    <form id="supportForm" class="row">
+      <input name="msg" placeholder="اكتب رسالتك..." required />
+      <button class="btn small primary" type="submit">إرسال</button>
+    </form>
+  </aside>
+
   <div id="toast" class="toast"></div>
+  <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
