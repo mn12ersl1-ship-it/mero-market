@@ -1,0 +1,17 @@
+# إعداد النشر على Render (Blueprint). ارفع الريبو وافتح: New > Blueprint
+services:
+  - type: web
+    name: tiktok-account-market
+    runtime: node
+    plan: free
+    buildCommand: "echo no build needed"
+    startCommand: node server/server.js
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: TG_BOT_TOKEN
+        sync: false
+      - key: TG_CHAT_ID
+        sync: false
